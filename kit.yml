@@ -1,0 +1,68 @@
+name: build-kit
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Collect libraries and Android build tools
+        run: |
+          mkdir -p kit/libs
+          touch settings.gradle
+          cat > build.gradle <<'G'
+          class Allow implements AttributeCompatibilityRule {
+            void execute(CompatibilityCheckDetails d) {
+              def v = d.producerValue
+              def n = v instanceof Named ? v.name : v.toString()
+              if (n in ['android', 'standard-jvm', 'androidJvm', 'jvm']) d.compatible()
+            }
+          }
+          class PreferAndroid implements AttributeDisambiguationRule {
+            void execute(MultipleCandidatesDetails d) {
+              for (v in d.candidateValues) {
+                def n = v instanceof Named ? v.name : v.toString()
+                if (n in ['android', 'androidJvm']) { d.closestMatch(v); return }
+              }
+            }
+          }
+          def kotlinType = Attribute.of('org.jetbrains.kotlin.platform.type', String)
+          dependencies.attributesSchema {
+            [TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, kotlinType].each { a ->
+              attribute(a) { compatibilityRules.add(Allow); disambiguationRules.add(PreferAndroid) }
+            }
+          }
+          repositories { google(); mavenCentral() }
+          configurations { g { attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, 'java-runtime'))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, 'library'))
+            attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment, 'android'))
+            attribute(kotlinType, 'androidJvm')
+          } } }
+          dependencies {
+            g 'org.jetbrains.kotlin:kotlin-stdlib:2.4.21'
+            g 'androidx.annotation:annotation:1.11.0'
+            g 'androidx.annotation:annotation-experimental:1.6.0'
+            g 'androidx.collection:collection:1.7.0'
+            g 'androidx.core:core:1.19.1'
+            g 'androidx.lifecycle:lifecycle-common:2.11.0'
+            g 'androidx.lifecycle:lifecycle-process:2.11.0'
+            g 'com.google.android.gms:play-services-fido:21.3.1'
+            g 'org.yaml:snakeyaml:2.2'
+            g 'androidx.media3:media3-common:1.11.1'
+            g 'androidx.media3:media3-datasource:1.11.1'
+            g 'androidx.media3:media3-decoder:1.11.1'
+            g 'androidx.media3:media3-exoplayer:1.11.1'
+            g 'androidx.media3:media3-exoplayer-hls:1.11.1'
+          }
+          tasks.register('grab', Copy) { from configurations.g; into 'kit/libs' }
+          G
+          gradle grab --no-daemon
+          P=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -1)
+          B=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          cp $P/android.jar $B/lib/d8.jar $B/aapt2 kit/
+          zip -qr kit.zip kit
+      - name: Publish as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create kit-${{ github.run_number }} kit.zip --repo ${{ github.repository }} --title build-kit --notes "Libraries and tools"
