@@ -11,12 +11,33 @@ jobs:
           mkdir -p kit/libs
           touch settings.gradle
           cat > build.gradle <<'G'
+          class Allow implements AttributeCompatibilityRule {
+            void execute(CompatibilityCheckDetails d) {
+              def v = d.producerValue
+              def n = v instanceof Named ? v.name : v.toString()
+              if (n in ['android', 'standard-jvm', 'androidJvm', 'jvm']) d.compatible()
+            }
+          }
+          class PreferAndroid implements AttributeDisambiguationRule {
+            void execute(MultipleCandidatesDetails d) {
+              for (v in d.candidateValues) {
+                def n = v instanceof Named ? v.name : v.toString()
+                if (n in ['android', 'androidJvm']) { d.closestMatch(v); return }
+              }
+            }
+          }
+          def kotlinType = Attribute.of('org.jetbrains.kotlin.platform.type', String)
+          dependencies.attributesSchema {
+            [TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, kotlinType].each { a ->
+              attribute(a) { compatibilityRules.add(Allow); disambiguationRules.add(PreferAndroid) }
+            }
+          }
           repositories { google(); mavenCentral() }
           configurations { g { attributes {
             attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, 'java-runtime'))
             attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, 'library'))
             attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment, 'android'))
-            attribute(Attribute.of('org.jetbrains.kotlin.platform.type', String), 'androidJvm')
+            attribute(kotlinType, 'androidJvm')
           } } }
           dependencies {
             g 'org.jetbrains.kotlin:kotlin-stdlib:2.4.21'
